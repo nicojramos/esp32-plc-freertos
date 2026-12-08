@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ESP32 PLC: hardware bring-up and FreeRTOS boiler control</title>
+<meta name="claude:search" content="ESP32 PLC board bring-up, hardware validation and FreeRTOS firmware for a boiler temperature controller with OLED and Wi-Fi web interface">
+<link rel="artifact-thumbnail" href="img/thumb.jpg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500&family=IBM+Plex+Sans:wght@400;600;700&display=swap">
+<style>
+/* VOICE work: an engineer's case study, read by hiring clients
+   IDEA a datasheet front page for a real, built board: photo, key specs, then what was done to it
+   PICTURE the assembled board photographed on the bench, then the running demo
+   COLOUR soldermask green ground band, white silk ink, copper accent, logic green for my work
+   TYPE IBM Plex Sans 700 titles + Plex Sans text, Plex Mono for task names and values
+   LAYOUT title and summary across the top, photo beneath, spec strip; stacks on phone */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0d1512);--ink:light-dark(#14201b,#e8efeb);--mute:light-dark(#52625b,#9fb0a8);--rule:light-dark(#d7e0dc,#25332d);--panel:light-dark(#f2f6f4,#131e1a);--mask:#0e2e23;--mask2:#174535;--silk:#f4f7f2;--cu:light-dark(#b0621f,#e39a55);--mains:light-dark(#b3261e,#ff7a70);--field:light-dark(#9a6400,#f0b54a);--logic:light-dark(#1f7a55,#5fd3a0)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "IBM Plex Sans",system-ui,sans-serif;overflow-x:clip}
+img{max-width:100%;display:block}
+h1,h2,h3{line-height:1.08;letter-spacing:-.02em;text-wrap:balance;margin:0}
+h1{font-size:clamp(32px,5vw,50px);font-weight:700}
+h2{font-size:clamp(24px,3vw,32px);font-weight:700;margin-bottom:14px}
+h3{font-size:17px;font-weight:600;margin-bottom:6px}
+p{margin:0 0 12px;max-width:68ch}
+code,.mono{font-family:"IBM Plex Mono",ui-monospace,monospace;font-size:.9em}
+code{overflow-wrap:anywhere}
+.band{padding-block:clamp(28px,4vw,64px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1240px;margin:0 auto}
+.hero{background:var(--mask);color:var(--silk);padding-bottom:0}
+.hero .top{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:16px 48px;align-items:end}
+.hero p{color:#c9d8d0;font-size:17px;margin:0}
+.status{display:inline-flex;gap:8px;align-items:center;border:1px solid #3d6b59;border-radius:4px;padding:6px 10px;font-size:14px;color:#dfe9e3}
+.status i{width:8px;height:8px;border-radius:50%;background:#6fe0a8;flex:none}
+.render{margin:24px auto 0;max-width:100%;width:auto;max-height:min(48vh,600px);object-fit:contain;filter:drop-shadow(0 22px 30px rgba(0,0,0,.45))}
+.specs{display:grid;grid-template-columns:repeat(auto-fit,minmax(9.5em,1fr));border-top:1px solid #2f5747;margin-top:8px}
+.specs div{padding:16px 12px 22px 0}
+.specs b{display:block;font-size:clamp(24px,3vw,32px);font-weight:700;color:#fff;white-space:nowrap}
+.specs span{font-size:14px;color:#b5c8bf}
+.toc{display:flex;gap:6px 22px;flex-wrap:wrap;border-bottom:1px solid var(--rule);padding-block:14px}
+.toc a{color:var(--ink);text-decoration:none;font-size:15px;font-weight:600}
+.toc a:hover,.toc a:focus-visible{color:var(--cu);text-decoration:underline}
+@media(min-width:900px){.toc{position:sticky;top:0;background:var(--bg);z-index:5}}
+html{scroll-padding-top:72px}
+.lead{font-size:18px}
+.flow{display:grid;grid-template-columns:minmax(0,1fr) 10px minmax(0,1.6fr) 10px minmax(0,1fr);gap:0 14px;margin-top:20px}
+.zone{border-radius:8px;padding:14px;display:grid;gap:10px;align-content:start}
+.zone>h3{font-size:15px;margin:0}
+.z-field{background:color-mix(in srgb,var(--field) 12%,var(--bg));border:1px solid color-mix(in srgb,var(--field) 45%,transparent)}
+.z-logic{background:color-mix(in srgb,var(--logic) 10%,var(--bg));border:1px solid color-mix(in srgb,var(--logic) 45%,transparent)}
+.z-mains{background:color-mix(in srgb,var(--mains) 10%,var(--bg));border:1px solid color-mix(in srgb,var(--mains) 45%,transparent)}
+.barrier{background:repeating-linear-gradient(180deg,var(--ink) 0 8px,transparent 8px 14px);width:3px;justify-self:center;opacity:.55}
+.blk{background:var(--bg);border:1px solid var(--rule);border-radius:6px;padding:8px 10px;font-size:14px;line-height:1.4}
+.blk b{display:block;font-size:15px}
+.blk span{color:var(--mute)}
+.logic-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.chain{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:14px}
+.chain .blk{flex:1 1 7em}
+.chain em{font-style:normal;color:var(--mute)}
+.legend{display:flex;flex-wrap:wrap;gap:6px 20px;font-size:14px;color:var(--mute);margin-top:12px}
+.legend i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+.viewer{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:28px;align-items:start}
+.tabs{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
+.tabs button{font:600 15px "IBM Plex Sans",sans-serif;min-height:44px;padding:0 16px;border-radius:6px;border:1px solid var(--rule);background:var(--panel);color:var(--ink);cursor:pointer}
+.tabs button[aria-selected=true]{background:var(--mask);color:#fff;border-color:var(--mask)}
+.tabs button:focus-visible{outline:3px solid var(--cu);outline-offset:2px}
+.stage{background:var(--mask);border-radius:8px;aspect-ratio:1.15;display:grid;place-items:center;padding:14px;overflow:hidden}
+.stage img{width:100%;height:100%;object-fit:contain}
+.cap{font-size:14px;color:var(--mute);margin-top:10px}
+.notes{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr));gap:20px 36px}
+.note{border-top:2px solid var(--ink);padding-top:12px}
+.note.m{border-color:var(--mains)}.note.f{border-color:var(--field)}.note.l{border-color:var(--logic)}
+.note ul{margin:6px 0 0;padding-left:18px}
+.note li{margin-bottom:5px}
+.tag{font-size:13px;font-weight:600;color:var(--mute);margin-bottom:4px}
+.alt{background:var(--panel)}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;padding:9px 12px 9px 0;border-bottom:1px solid var(--rule);vertical-align:top}
+th{font-size:14px;color:var(--mute);font-weight:600}
+td:first-child{font-weight:600;white-space:nowrap}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:28px 48px}
+.bars div{display:grid;grid-template-columns:5.5em minmax(0,1fr) 3em;gap:10px;align-items:center;font-size:14px;margin-bottom:6px}
+.bars s{display:block;height:14px;background:var(--cu);border-radius:2px;text-decoration:none}
+.bars b{text-align:right;font-variant-numeric:tabular-nums;font-weight:600}
+.drc{display:grid;grid-template-columns:repeat(auto-fit,minmax(10em,1fr));gap:12px;margin:14px 0}
+.drc div{background:var(--bg);border:1px solid var(--rule);border-radius:6px;padding:12px}
+.drc b{font-size:28px;display:block;line-height:1.1}
+.drc span{font-size:14px;color:var(--mute)}
+.sch{background:#fff;border-radius:8px;border:1px solid var(--rule);padding:10px;overflow-x:auto}
+.sch img{min-width:760px;width:100%}
+.sch a{color:#1f4b8e}
+footer{border-top:1px solid var(--rule);font-size:14px;color:var(--mute)}
+a{color:var(--cu)}
+@media(max-width:860px){.flow{grid-template-columns:minmax(0,1fr);gap:12px}.barrier{width:auto;height:3px;background:repeating-linear-gradient(90deg,var(--ink) 0 8px,transparent 8px 14px);justify-self:stretch}.viewer,.two{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){.hero .top{grid-template-columns:minmax(0,1fr)}.logic-grid{grid-template-columns:minmax(0,1fr)}table{font-size:14px}td:first-child{white-space:normal}.stack thead{display:none}.stack tr{display:grid;padding-block:8px;border-bottom:1px solid var(--rule)}.stack td{border:0;padding:2px 0}}
+@media(prefers-reduced-motion:no-preference){.stage img{transition:opacity .25s}}
+
+footer a{color:var(--cu)}
+.hero .by{font-size:15px;color:#b5c8bf;margin-top:10px}
+.hero .render{border-radius:10px;max-height:min(52vh,620px)}
+.role{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:16px;margin-top:18px}
+.role div{border:1px solid var(--rule);border-radius:8px;padding:14px 16px;background:var(--bg)}
+.role b{display:block;font-size:13px;color:var(--mute);font-weight:600;margin-bottom:4px}
+.role .me{border-color:color-mix(in srgb,var(--logic) 55%,transparent)}
+.tasks td:nth-child(2),.tasks td:nth-child(4){font-family:"IBM Plex Mono",ui-monospace,monospace;font-size:.9em}
+.demo{display:grid;grid-template-columns:minmax(0,0.8fr) minmax(0,1.2fr);gap:28px;align-items:start}
+.demo img{border-radius:8px;max-height:720px;width:auto;margin:auto}
+.gallery{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:14px;margin-top:16px}
+.gallery figure{margin:0}
+.gallery img{border-radius:8px;aspect-ratio:3/4;object-fit:cover;width:100%}
+.gallery figcaption{font-size:14px;color:var(--mute);margin-top:6px}
+pre{background:var(--panel);border:1px solid var(--rule);border-radius:8px;padding:12px 14px;overflow-x:auto;font-size:13.5px;line-height:1.5}
+@media(max-width:860px){.demo{grid-template-columns:minmax(0,1fr)}}
+
+</style>
+</head>
+<body>
+
+<header class="band hero">
+  <div class="wrap">
+    <div class="top">
+      <div>
+        <h1>ESP32 PLC: bring-up and FreeRTOS boiler control</h1>
+        <p class="by">Nicolas Ramos · PCB design and embedded systems</p>
+      </div>
+      <div>
+        <p>An industrial ESP32 controller board with relay and triac outputs, opto-isolated inputs and an OLED. I revised the design, assembled the board, validated every block on real hardware and wrote FreeRTOS firmware that runs a boiler temperature control with a Wi-Fi web interface.</p>
+        <p style="margin-top:14px"><span class="status"><i></i>Built, validated and running on real hardware</span></p>
+      </div>
+    </div>
+    <img class="render" src="img/board-3d.webp" alt="Assembled PLC_ESP32 board on a bench: three blue relays, five triacs, ESP32 module, OLED display and screw terminals">
+    <div class="specs">
+      <div><b>ESP32</b><span>WROOM-32E module</span></div>
+      <div><b>8</b><span>outputs: 3 relays, 5 triacs</span></div>
+      <div><b>4</b><span>opto-isolated inputs</span></div>
+      <div><b>5</b><span>FreeRTOS tasks</span></div>
+      <div><b>Wi-Fi</b><span>access point + web UI</span></div>
+    </div>
+  </div>
+</header>
+
+<nav class="band toc" style="padding-block:14px" aria-label="Sections">
+  <div class="wrap" style="display:flex;gap:6px 22px;flex-wrap:wrap">
+    <a href="#role">Who did what</a><a href="#board">The board</a><a href="#validation">Hardware validation</a><a href="#firmware">Firmware</a><a href="#demo">Demo</a><a href="#files">Files</a>
+  </div>
+</nav>
+
+<section class="band" id="role">
+  <div class="wrap">
+    <h2>Who did what</h2>
+    <p class="lead">This was the final project for Advanced Embedded Systems II at Universidad Nacional de Rosario. The goal was to turn a classmate's PLC board into a validated platform, with base firmware that future students can build on.</p>
+    <div class="role">
+      <div><b>Original PCB design (2021)</b>Agustín Zuliani, classmate. Schematic and layout in KiCad.</div>
+      <div class="me"><b>My work (2026)</b>Revised the design, assembled and soldered the board (THT and SMD), mapped the schematic to the ESP32 pins and validated every block.</div>
+      <div class="me"><b>My work (2026)</b>Board support library, OLED driver and the FreeRTOS boiler control firmware in ESP-IDF, modelled first in UML.</div>
+    </div>
+  </div>
+</section>
+
+<section class="band alt" id="board">
+  <div class="wrap two">
+    <div>
+      <h2>The board</h2>
+      <p>A compact PLC-style controller: field inputs isolated with optocouplers, relays and opto-driven triacs for AC loads, analog I/O, a real-time clock and a local display. The ESP32 adds Wi-Fi and Bluetooth for remote monitoring.</p>
+      <div class="gallery">
+        <figure><img src="img/board-top.webp" alt="Top of the assembled board" loading="lazy"><figcaption>Top: relays, triacs, ESP32, OLED</figcaption></figure>
+        <figure><img src="img/board-bottom.webp" alt="Bottom of the board with the RTC battery holder" loading="lazy"><figcaption>Bottom: RTC module and regulators</figcaption></figure>
+      </div>
+    </div>
+    <div>
+      <h2>I/O map</h2>
+      <table class="stack"><thead><tr><th>Block</th><th>What it is</th><th>ESP32 pins</th></tr></thead><tbody><tr><td>I0.0 – I0.3</td><td>4 opto-isolated digital inputs (PC817)</td><td>GPIO 5, 15, 16, 34</td></tr><tr><td>Q0.0 – Q0.2</td><td>3 relay outputs</td><td>GPIO 4, 17, 18</td></tr><tr><td>Q0.3 – Q0.7</td><td>Triac outputs with MOC3021 opto-drivers for AC loads</td><td>GPIO 19, 23, 27, 32, 33</td></tr><tr><td>A0.0 – A0.1</td><td>2 analog inputs (ADC1)</td><td>GPIO 36, 35</td></tr><tr><td>DAC0.0 – DAC0.1</td><td>2 analog outputs, 8-bit DAC</td><td>GPIO 25, 26</td></tr><tr><td>OLED</td><td>128×64 SH1106 display, I²C at 0x3C</td><td>SDA 21, SCL 22</td></tr><tr><td>Buzzer, RGB LED</td><td>Alarm sounder and status LED</td><td>GPIO 2; 14, 13, 12</td></tr><tr><td>RTC</td><td>DS3231 module with CR2032 backup</td><td>I²C</td></tr><tr><td>Power</td><td>24 V input, on-board regulators, USB for programming</td><td></td></tr></tbody></table>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="validation">
+  <div class="wrap two">
+    <div>
+      <h2>Hardware validation</h2>
+      <p>Before writing real-time firmware I tested each block on its own, so later problems could be traced to software and not to assembly or wiring. I used the Arduino IDE for this stage, because each test compiles and flashes in seconds.</p>
+      <p>The validation sketch chains the blocks together: any active input steps through the eight outputs, the analog inputs stream to the serial monitor, both DACs hold fixed voltages to check with a multimeter, and the RGB LED cycles through its colours.</p>
+    </div>
+    <div>
+      <table class="stack"><thead><tr><th>Block</th><th>Test</th><th>Result</th></tr></thead><tbody><tr><td>Digital inputs</td><td>Idle and active levels on each opto input, internal pull-downs</td><td>Pass</td></tr><tr><td>Relay and triac outputs</td><td>Sequential and input-driven switching of all 8 outputs on real loads</td><td>Pass</td></tr><tr><td>Analog inputs</td><td>Applied 0–3.3 V against ADC counts, logged over serial</td><td>Pass</td></tr><tr><td>DAC outputs</td><td>Programmed 1.2 V and 3.0 V, checked with a multimeter</td><td>Pass</td></tr><tr><td>OLED</td><td>I²C init (SH1106, 0x3C/0x3D fallback), text refresh</td><td>Pass</td></tr><tr><td>Buzzer and RGB LED</td><td>Periodic toggling, full colour cycle</td><td>Pass</td></tr></tbody></table>
+    </div>
+  </div>
+</section>
+
+<section class="band alt" id="firmware">
+  <div class="wrap">
+    <h2>Firmware: boiler temperature control on FreeRTOS</h2>
+    <p class="lead">An LM35 on A0.0 measures the boiler temperature. Q0.0 drives the heater with ±1 °C hysteresis around a setpoint sent over the serial port. A pressure switch on I0.0 triggers an over-pressure alarm: heater off, cooling fan on Q0.1, buzzer pulsing. The alarm only clears after the input stays inactive for 2 seconds.</p>
+    <div class="two" style="margin-top:20px">
+      <div>
+        <h3>Tasks and priorities</h3>
+        <table class="tasks"><thead><tr><th>Task</th><th>Prio</th><th>Runs</th><th>Job</th></tr></thead><tbody><tr><td>task_control</td><td>5</td><td>Every 100 ms</td><td>Hysteresis loop, over-pressure state machine, outputs</td></tr><tr><td>task_adc</td><td>4</td><td>Every 200 ms</td><td>Reads the LM35 on A0.0 with ADC calibration</td></tr><tr><td>task_uart</td><td>3</td><td>Blocks on UART0</td><td>Parses the setpoint line, sends it through a queue</td></tr><tr><td>web_ui_task</td><td>3</td><td>Once at boot</td><td>Starts the Wi-Fi access point and HTTP server, then deletes itself</td></tr><tr><td>task_display</td><td>2</td><td>Every 500 ms</td><td>Copies the state under the mutex and refreshes the OLED</td></tr></tbody></table>
+      </div>
+      <div>
+        <h3>Synchronisation</h3>
+        <ul>
+          <li>All shared state lives in one struct guarded by a mutex. Each task copies what it needs and releases the mutex before any slow work, such as I²C writes to the OLED or formatting JSON.</li>
+          <li>The setpoint goes from the UART task to the control task through a queue, so the serial parser never touches the control state.</li>
+          <li>Bounded timeouts everywhere except the control loop: if the web handler cannot take the mutex within 80 ms it answers HTTP 503 instead of serving inconsistent data.</li>
+          <li>Physical outputs are written after the mutex is released, which keeps the critical section short.</li>
+        </ul>
+        <h3 style="margin-top:18px">Code structure</h3>
+<pre>main/
+  ESP32_FreeRTOS.c   app_main, tasks, control loop
+  board_esp32.c/.h   GPIO and ADC1 setup, calibrated LM35 read
+  oled_display.c/.h  SH1106 driver over I²C, 6×8 font
+  control_state.c/.h shared state struct and mutex
+  web_ui.c/.h        Wi-Fi AP, HTTP page and /api/status JSON</pre>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="demo">
+  <div class="wrap demo">
+    <img src="img/demo.webp" alt="Bench demo: the board wired to an LM35 sensor, a cooling fan and a USB-serial adapter, with a phone showing the temperature control web page" loading="lazy">
+    <div>
+      <h2>Running demo</h2>
+      <p>On the bench the board reads an LM35, drives a cooling fan and takes setpoints from a USB-serial terminal. The ESP32 creates its own Wi-Fi network, so a phone can open the status page at 192.168.4.1 without a router.</p>
+      <p>The page polls a JSON endpoint and shows temperature, setpoint, heater state, the pressure input and the alarm flag. The OLED shows the same data locally, and switches to an over-pressure warning when the alarm trips.</p>
+      <h3 style="margin-top:20px">Design process</h3>
+      <p>Before coding I modelled the system in UML: use cases, activity, deployment, state machine, components and sequence diagrams. The state machine (Normal with heat on/off, and Alarm) maps one-to-one onto the control task.</p>
+    </div>
+  </div>
+</section>
+
+<section class="band alt" id="files">
+  <div class="wrap two">
+    <div>
+      <h2>What's in the repository</h2>
+      <table><tbody>
+        <tr><td>firmware/freertos-temp-control</td><td>ESP-IDF project: FreeRTOS boiler control with OLED and Wi-Fi web UI</td></tr>
+        <tr><td>firmware/hardware-validation</td><td>Arduino sketch used to validate every block of the board</td></tr>
+        <tr><td>docs</td><td>This case study and the board photos</td></tr>
+      </tbody></table>
+    </div>
+    <div>
+      <h2>Toolchain</h2>
+      <table><tbody>
+        <tr><td>Firmware</td><td>ESP-IDF 5.5 with FreeRTOS, C, VS Code</td></tr>
+        <tr><td>Validation</td><td>Arduino IDE with the ESP32 core, Adafruit SH110X</td></tr>
+        <tr><td>Hardware</td><td>KiCad, original design by Agustín Zuliani</td></tr>
+        <tr><td>Bench</td><td>Multimeter, USB-serial adapter, LM35, cooling fan</td></tr>
+      </tbody></table>
+    </div>
+  </div>
+</section>
+
+<footer class="band" style="padding-block:24px">
+  <div class="wrap">Bring-up and firmware by Nicolas Ramos, 2026. Original PCB design by Agustín Zuliani. Source code: <a href="https://github.com/nicojramos/esp32-plc-freertos">github.com/nicojramos/esp32-plc-freertos</a></div>
+</footer>
+</body>
+</html>
